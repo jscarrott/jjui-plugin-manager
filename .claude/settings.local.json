@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(jj log:*)",
+      "Bash(cargo build:*)",
+      "Bash(./target/release/jjui-pm:*)"
+    ]
+  }
+}

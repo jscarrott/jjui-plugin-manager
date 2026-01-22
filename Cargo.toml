@@ -1,0 +1,17 @@
+[package]
+name = "jjui-pm"
+version = "0.1.0"
+edition = "2021"
+description = "Plugin manager for jjui (Jujutsu TUI)"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+toml_edit = "0.22"
+reqwest = { version = "0.12", features = ["blocking", "json"] }
+serde = { version = "1", features = ["derive"] }
+dirs = "5"
+anyhow = "1"
+ratatui = "0.29"
+crossterm = "0.28"
+chrono = { version = "0.4", features = ["serde"] }
+toml = "0.8"
