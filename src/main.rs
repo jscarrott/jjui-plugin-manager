@@ -1256,7 +1256,8 @@ fn sync_fetched_plugin(
     })
 }
 
-/// Parse plugins from TOML content and extract name, description, key, lua
+/// Parse plugins from TOML content and extract name, description, key, lua.
+/// Supports the new [[actions]]+[[bindings]] format and falls back to old [custom_commands].
 fn parse_plugins_from_content(
     content: &str,
 ) -> Result<Vec<(String, Option<String>, Option<Vec<String>>, String)>> {
@@ -1264,8 +1265,56 @@ fn parse_plugins_from_content(
 
     let doc: DocumentMut = content.parse().context("Failed to parse plugin TOML")?;
 
+    // Try new format: [[actions]] + [[bindings]]
+    if let Some(actions_item) = doc.get("actions") {
+        if let Some(actions) = actions_item.as_array_of_tables() {
+            if actions.len() > 0 {
+                // Build action name -> key mapping from [[bindings]]
+                let mut action_keys: HashMap<String, Vec<String>> = HashMap::new();
+                if let Some(bindings_item) = doc.get("bindings") {
+                    if let Some(bindings) = bindings_item.as_array_of_tables() {
+                        for binding_table in bindings.iter() {
+                            let action =
+                                binding_table.get("action").and_then(|v| v.as_str());
+                            let key = binding_table.get("key").and_then(|v| v.as_str());
+                            if let (Some(action), Some(key)) = (action, key) {
+                                let keys: Vec<String> =
+                                    key.split_whitespace().map(String::from).collect();
+                                action_keys.insert(action.to_string(), keys);
+                            }
+                        }
+                    }
+                }
+
+                let mut plugins = Vec::new();
+                for action_table in actions.iter() {
+                    let Some(name) = action_table.get("name").and_then(|v| v.as_str()) else {
+                        continue;
+                    };
+
+                    let description = action_table
+                        .get("description")
+                        .and_then(|v| v.as_str().map(String::from));
+
+                    let lua = action_table
+                        .get("lua")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+
+                    let key = action_keys.get(name).cloned();
+
+                    plugins.push((name.to_string(), description, key, lua));
+                }
+
+                return Ok(plugins);
+            }
+        }
+    }
+
+    // Fall back to old format: [custom_commands]
     let Some(custom_commands) = doc.get("custom_commands") else {
-        anyhow::bail!("No [custom_commands] section found in plugin file");
+        anyhow::bail!("No [[actions]] or [custom_commands] section found in plugin file");
     };
     let Some(custom_commands) = custom_commands.as_table() else {
         anyhow::bail!("[custom_commands] is not a table");
@@ -1279,13 +1328,29 @@ fn parse_plugins_from_content(
                 .get("description")
                 .and_then(|d| d.as_str().map(String::from));
 
-            let key = table.get("key").and_then(|k| {
-                k.as_array().map(|arr| {
-                    arr.iter()
-                        .filter_map(|v| v.as_str().map(String::from))
-                        .collect()
+            // Handle key_sequence (array) and key (string or array)
+            let key = table
+                .get("key_sequence")
+                .and_then(|k| {
+                    k.as_array().map(|arr| {
+                        arr.iter()
+                            .filter_map(|v| v.as_str().map(String::from))
+                            .collect()
+                    })
                 })
-            });
+                .or_else(|| {
+                    table.get("key").and_then(|k| {
+                        if let Some(s) = k.as_str() {
+                            Some(vec![s.to_string()])
+                        } else {
+                            k.as_array().map(|arr| {
+                                arr.iter()
+                                    .filter_map(|v| v.as_str().map(String::from))
+                                    .collect()
+                            })
+                        }
+                    })
+                });
 
             let lua = table
                 .get("lua")
@@ -1300,7 +1365,8 @@ fn parse_plugins_from_content(
     Ok(plugins)
 }
 
-/// Build TOML content for all commands in a plugin's active version
+/// Build TOML content for all commands in a plugin's active version.
+/// Uses the new jjui v0.10 [[actions]]+[[bindings]] format.
 fn build_plugin_toml(plugin: &registry::RegistryPlugin) -> String {
     use std::fmt::Write;
 
@@ -1314,18 +1380,15 @@ fn build_plugin_toml(plugin: &registry::RegistryPlugin) -> String {
     let mut cmd_names: Vec<_> = commands.keys().collect();
     cmd_names.sort();
 
-    for cmd_name in cmd_names {
-        let cmd = &commands[cmd_name];
+    // Write [[actions]] entries
+    for cmd_name in &cmd_names {
+        let cmd = &commands[*cmd_name];
 
-        writeln!(toml, "[custom_commands.{}]", cmd_name).unwrap();
+        writeln!(toml, "[[actions]]").unwrap();
+        writeln!(toml, "name = \"{}\"", cmd_name).unwrap();
 
         if let Some(ref desc) = cmd.description {
             writeln!(toml, "description = \"{}\"", desc.replace('"', "\\\"")).unwrap();
-        }
-
-        if let Some(ref key) = cmd.key {
-            let key_str: Vec<String> = key.iter().map(|k| format!("\"{}\"", k)).collect();
-            writeln!(toml, "key = [{}]", key_str.join(", ")).unwrap();
         }
 
         writeln!(toml, "lua = '''").unwrap();
@@ -1335,6 +1398,20 @@ fn build_plugin_toml(plugin: &registry::RegistryPlugin) -> String {
         }
         writeln!(toml, "'''").unwrap();
         writeln!(toml).unwrap();
+    }
+
+    // Write [[bindings]] entries for commands that have key bindings
+    for cmd_name in &cmd_names {
+        let cmd = &commands[*cmd_name];
+
+        if let Some(ref key) = cmd.key {
+            if !key.is_empty() {
+                writeln!(toml, "[[bindings]]").unwrap();
+                writeln!(toml, "key = \"{}\"", key.join(" ")).unwrap();
+                writeln!(toml, "action = \"{}\"", cmd_name).unwrap();
+                writeln!(toml).unwrap();
+            }
+        }
     }
 
     toml

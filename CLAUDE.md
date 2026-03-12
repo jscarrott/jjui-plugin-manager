@@ -28,19 +28,31 @@ src/
 **Key design decisions:**
 - Uses `toml_edit` to preserve formatting and comments when modifying config
 - Tracks plugin sources via marker comments: `# jjui-pm: plugin-name from source-url`
-- Plugins are `[custom_commands.NAME]` sections with `key`, `lua`, and optional `description` fields
+- Plugins use jjui v0.10+ format: `[[actions]]` entries with `name`, `lua`, optional `description`, plus separate `[[bindings]]` entries linking `key` → `action`
+- Old `[custom_commands.NAME]` format (pre-v0.10) is still read for backward compatibility but converted to new format on write
 - GitHub repos can be registered as plugin sources (`RepoSource` in registry) and synced to discover plugins
 
-## Plugin Format
+## Plugin Format (jjui v0.10+)
 
 ```toml
-[custom_commands.my_plugin]
-description = "Brief description of what this plugin does"
-key = ["m", "p"]
+[plugin]
+name = "my_plugin"
+version = "1.0.0"
+description = "Brief description"
+
+[[actions]]
+name = "my_action"
+description = "What this action does"
 lua = '''
 -- Lua code here
 '''
+
+[[bindings]]
+key = "m p"
+action = "my_action"
 ```
+
+Keys in `[[bindings]]` are space-separated strings (e.g. `"m p"` for a two-key sequence, `"m"` for a single key).
 
 ## CLI Commands
 
